@@ -112,12 +112,12 @@ def style_tree_boxes(ax):
         s = s.replace("True", "예")
         s = s.replace("False", "아니오")
         text.set_text(s)
-        # 글씨 전체를 감싸는 깔끔한 둥근 네모 테두리
+        # 글씨 전체를 감싸는 깔끔한 둥근 네모 테두리 (여백을 줄여 겹침 방지)
         text.set_bbox(dict(
-            boxstyle="round,pad=0.35",
+            boxstyle="round,pad=0.25",
             facecolor="white",
             edgecolor="#4A5568",
-            linewidth=1.1,
+            linewidth=1.0,
             alpha=0.95
         ))
 
@@ -130,7 +130,7 @@ df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
 df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
 clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
-# 시각화 함수 (네모 테두리가 있는 깔끔한 한글 의사결정나무)
+# 시각화 함수 (끝단 노드 간격을 넓힌 한글 의사결정나무)
 def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
     c1, c2, c3, c4 = st.columns(4)
@@ -140,7 +140,8 @@ def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     c4.metric("Precision / Recall", f"{metrics['precision']:.3f} / {metrics['recall']:.3f}")
 
     st.subheader(f"{title_prefix} - 의사결정나무 (Decision Tree)")
-    fig, ax = plt.subplots(figsize=(20, 9), dpi=150)
+    # 가로 폭을 넓혀(30) 끝단(리프 노드)끼리 겹치지 않도록 간격 확보
+    fig, ax = plt.subplots(figsize=(30, 11), dpi=150)
     plot_tree(
         clf,
         feature_names=list(X.columns),
@@ -148,13 +149,13 @@ def render_tree_section(title_prefix, clf, X, metrics, sample_df):
         filled=True,
         rounded=True,
         proportion=True,
-        fontsize=9,
+        fontsize=8,
         impurity=False,
         ax=ax
     )
     style_tree_boxes(ax)
-    plt.tight_layout()
-    st.pyplot(fig)
+    plt.subplots_adjust(left=0.01, right=0.99, top=0.95, bottom=0.05)
+    st.pyplot(fig, use_container_width=True)
     plt.close(fig)
 
     st.subheader(f"{title_prefix} - 핵심 변수 중요도 (상위 10개)")
