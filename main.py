@@ -1,5 +1,8 @@
+import io
+import base64
 import os
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import numpy as np
 from sklearn.tree import DecisionTreeClassifier, plot_tree
@@ -112,7 +115,6 @@ def style_tree_boxes(ax):
         s = s.replace("True", "예")
         s = s.replace("False", "아니오")
         text.set_text(s)
-        # 글씨 전체를 감싸는 깔끔한 둥근 네모 테두리 (여백을 줄여 겹침 방지)
         text.set_bbox(dict(
             boxstyle="round,pad=0.25",
             facecolor="white",
@@ -120,6 +122,161 @@ def style_tree_boxes(ax):
             linewidth=1.0,
             alpha=0.95
         ))
+
+# 확대/축소 및 드래그 이동(Pan)이 가능한 인터랙티브 트리 뷰어
+def render_zoomable_tree(fig, viewer_id, height=620):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", dpi=200, bbox_inches="tight", pad_inches=0.2)
+    buf.seek(0)
+    img_b64 = base64.b64encode(buf.read()).decode("utf-8")
+
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="utf-8">
+    <style>
+      * {{ box-sizing: border-box; }}
+      body {{ margin: 0; font-family: sans-serif; background: #ffffff; }}
+      .toolbar {{
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-bottom: none;
+        border-radius: 8px 8px 0 0;
+        font-size: 13px;
+        color: #334155;
+      }}
+      .btn {{
+        padding: 5px 12px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #1e293b;
+        border-radius: 6px;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 600;
+      }}
+      .btn:hover {{ background: #e2e8f0; }}
+      .zoom-label {{ min-width: 52px; text-align: center; font-weight: 600; }}
+      .hint {{ margin-left: auto; color: #64748b; font-size: 12px; }}
+      .viewport {{
+        width: 100%;
+        height: {height - 48}px;
+        overflow: hidden;
+        border: 1px solid #e2e8f0;
+        border-radius: 0 0 8px 8px;
+        background: #ffffff;
+        position: relative;
+        cursor: grab;
+        user-select: none;
+      }}
+      .viewport:active {{ cursor: grabbing; }}
+      .tree-img {{
+        position: absolute;
+        top: 0;
+        left: 0;
+        transform-origin: 0 0;
+        max-width: none;
+        pointer-events: none;
+      }}
+    </style>
+    </head>
+    <body>
+      <div class="toolbar">
+        <button class="btn" onclick="zoomOut()">➖ 축소</button>
+        <span class="zoom-label" id="zoomLabel-{viewer_id}">100%</span>
+        <button class="btn" onclick="zoomIn()">➕ 확대</button>
+        <button class="btn" onclick="resetView()">↺ 초기화</button>
+        <span class="hint">마우스 휠: 확대/축소 · 드래그: 이동</span>
+      </div>
+      <div class="viewport" id="viewport-{viewer_id}">
+        <img id="img-{viewer_id}" class="tree-img" src="data:image/png;base64,{img_b64}" alt="Decision Tree" />
+      </div>
+      <script>
+        (function() {{
+          const viewport = document.getElementById("viewport-{viewer_id}");
+          const img = document.getElementById("img-{viewer_id}");
+          const label = document.getElementById("zoomLabel-{viewer_id}");
+
+          let scale = 1;
+          let baseScale = 1;
+          let posX = 0;
+          let posY = 0;
+          let isDragging = false;
+          let startX = 0;
+          let startY = 0;
+
+          function updateTransform() {{
+            img.style.transform = `translate(${{posX}}px, ${{posY}}px) scale(${{scale}})`;
+            label.textContent = Math.round((scale / baseScale) * 100) + "%";
+          }}
+
+          window.resetView = function() {{
+            const vw = viewport.clientWidth;
+            const vh = viewport.clientHeight;
+            const iw = img.naturalWidth || 1;
+            const ih = img.naturalHeight || 1;
+            baseScale = Math.min(vw / iw, vh / ih) * 0.96;
+            scale = baseScale;
+            posX = (vw - iw * scale) / 2;
+            posY = (vh - ih * scale) / 2;
+            updateTransform();
+          }};
+
+          function zoomAt(factor, cx, cy) {{
+            const prevScale = scale;
+            const nextScale = Math.min(Math.max(scale * factor, baseScale * 0.5), baseScale * 8);
+            const ratio = nextScale / prevScale;
+            posX = cx - (cx - posX) * ratio;
+            posY = cy - (cy - posY) * ratio;
+            scale = nextScale;
+            updateTransform();
+          }}
+
+          window.zoomIn = function() {{
+            zoomAt(1.25, viewport.clientWidth / 2, viewport.clientHeight / 2);
+          }};
+          window.zoomOut = function() {{
+            zoomAt(0.8, viewport.clientWidth / 2, viewport.clientHeight / 2);
+          }};
+
+          img.onload = function() {{ resetView(); }};
+          if (img.complete) {{ resetView(); }}
+
+          viewport.addEventListener("wheel", function(e) {{
+            e.preventDefault();
+            const rect = viewport.getBoundingClientRect();
+            const cx = e.clientX - rect.left;
+            const cy = e.clientY - rect.top;
+            zoomAt(e.deltaY < 0 ? 1.15 : 0.87, cx, cy);
+          }}, {{ passive: false }});
+
+          viewport.addEventListener("mousedown", function(e) {{
+            isDragging = true;
+            startX = e.clientX - posX;
+            startY = e.clientY - posY;
+          }});
+
+          window.addEventListener("mousemove", function(e) {{
+            if (!isDragging) return;
+            posX = e.clientX - startX;
+            posY = e.clientY - startY;
+            updateTransform();
+          }});
+
+          window.addEventListener("mouseup", function() {{
+            isDragging = false;
+          }});
+        }})();
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html, height=height + 10, scrolling=False)
 
 # 1. 원본 데이터 분석 (2,029명)
 clf_orig, X_orig, y_orig, m_orig = run_analysis(df)
@@ -130,8 +287,8 @@ df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
 df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
 clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
-# 시각화 함수 (끝단 노드 간격을 넓힌 한글 의사결정나무)
-def render_tree_section(title_prefix, clf, X, metrics, sample_df):
+# 시각화 함수 (확대/축소 및 드래그 이동 가능한 한글 의사결정나무)
+def render_tree_section(title_prefix, clf, X, metrics, sample_df, viewer_id):
     st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("총 인원", f"{metrics['total']:,}명")
@@ -140,8 +297,7 @@ def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     c4.metric("Precision / Recall", f"{metrics['precision']:.3f} / {metrics['recall']:.3f}")
 
     st.subheader(f"{title_prefix} - 의사결정나무 (Decision Tree)")
-    # 가로 폭을 넓혀(30) 끝단(리프 노드)끼리 겹치지 않도록 간격 확보
-    fig, ax = plt.subplots(figsize=(30, 11), dpi=150)
+    fig, ax = plt.subplots(figsize=(30, 11), dpi=180)
     plot_tree(
         clf,
         feature_names=list(X.columns),
@@ -155,7 +311,7 @@ def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     )
     style_tree_boxes(ax)
     plt.subplots_adjust(left=0.01, right=0.99, top=0.95, bottom=0.05)
-    st.pyplot(fig, use_container_width=True)
+    render_zoomable_tree(fig, viewer_id=viewer_id, height=620)
     plt.close(fig)
 
     st.subheader(f"{title_prefix} - 핵심 변수 중요도 (상위 10개)")
@@ -189,7 +345,7 @@ st.divider()
 tab1, tab2 = st.tabs(["📁 총 인원 분석 (원본 2,029명)", "⚖️ 1:1 언더샘플링 분석 (624명)"])
 
 with tab1:
-    render_tree_section("총 인원 (원본 2,029명)", clf_orig, X_orig, m_orig, df)
+    render_tree_section("총 인원 (원본 2,029명)", clf_orig, X_orig, m_orig, df, viewer_id="orig")
 
 with tab2:
-    render_tree_section("1:1 언더샘플링 (624명)", clf_under, X_under, m_under, df_under)
+    render_tree_section("1:1 언더샘플링 (624명)", clf_under, X_under, m_under, df_under, viewer_id="under")
