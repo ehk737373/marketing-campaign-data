@@ -18,7 +18,6 @@ def set_korean_font():
     elif system_name == "Darwin":
         plt.rc("font", family="AppleGothic")
     else:
-        # 리눅스(Streamlit Cloud) 환경에서 설치된 나눔폰트 또는 한글 폰트 자동 탐색
         font_list = [f.name for f in fm.fontManager.ttflist if "Nanum" in f.name or "Malgun" in f.name or "Gothic" in f.name]
         if font_list:
             plt.rc("font", family=font_list[0])
@@ -89,16 +88,18 @@ def run_analysis(data_df):
     }
     return clf, X, y, metrics
 
-# 트리 노드 내부 영문 텍스트를 보기 좋은 한글로 변환
-def koreanize_tree_text(ax):
+# 트리 노드 내부 영문 텍스트를 보기 좋은 한글로 변환하고 테두리(네모 박스) 제거
+def clean_tree_text_and_remove_boxes(ax):
     for text in ax.texts:
         s = text.get_text()
         s = s.replace("samples = ", "고객수: ")
         s = s.replace("value = ", "비율(미반응, 반응): ")
         s = s.replace("class = ", "예측결과: ")
-        s = s.replace("True", "예(참)")
-        s = s.replace("False", "아니오(거짓)")
+        s = s.replace("True", "예")
+        s = s.replace("False", "아니오")
         text.set_text(s)
+        # 네모 박스(bbox) 제거
+        text.set_bbox(dict(boxstyle="square,pad=0.2", facecolor="white", edgecolor="none", alpha=0.85))
 
 # 1. 원본 데이터 분석 (2,029명)
 clf_orig, X_orig, y_orig, m_orig = run_analysis(df)
@@ -109,7 +110,7 @@ df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
 df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
 clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
-# 시각화 함수 (한글 의사결정나무 그림)
+# 시각화 함수 (네모 박스 없는 깔끔한 의사결정나무)
 def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
     c1, c2, c3, c4 = st.columns(4)
@@ -123,15 +124,15 @@ def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     plot_tree(
         clf,
         feature_names=list(X.columns),
-        class_names=["미반응(0)", "반응(1)"],
-        filled=True,
-        rounded=True,
+        class_names=["미반응", "반응"],
+        filled=False,
+        rounded=False,
         proportion=True,
         fontsize=9,
         impurity=False,
         ax=ax
     )
-    koreanize_tree_text(ax)
+    clean_tree_text_and_remove_boxes(ax)
     plt.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
