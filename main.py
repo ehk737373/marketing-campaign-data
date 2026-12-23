@@ -1,3 +1,4 @@
+import os
 import streamlit as st
 import pandas as pd
 import numpy as np
@@ -10,7 +11,7 @@ import platform
 # 페이지 설정
 st.set_page_config(page_title="마케팅 캠페인 반응 고객 프로파일링", layout="wide")
 
-# 한글 폰트 설정 (Streamlit Cloud 리눅스 환경 및 로컬 환경 대응)
+# 한글 폰트 설정 (Streamlit Cloud 리눅스 환경의 나눔고딕 .ttf 경로 직접 로드 포함)
 def set_korean_font():
     system_name = platform.system()
     if system_name == "Windows":
@@ -18,11 +19,24 @@ def set_korean_font():
     elif system_name == "Darwin":
         plt.rc("font", family="AppleGothic")
     else:
-        font_list = [f.name for f in fm.fontManager.ttflist if "Nanum" in f.name or "Malgun" in f.name or "Gothic" in f.name]
-        if font_list:
-            plt.rc("font", family=font_list[0])
-        else:
-            plt.rc("font", family="DejaVu Sans")
+        font_paths = [
+            "/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
+            "/usr/share/fonts/truetype/nanum/NanumBarunGothic.ttf",
+        ]
+        font_loaded = False
+        for path in font_paths:
+            if os.path.exists(path):
+                fm.fontManager.addfont(path)
+                font_name = fm.FontProperties(fname=path).get_name()
+                plt.rc("font", family=font_name)
+                font_loaded = True
+                break
+        if not font_loaded:
+            font_list = [f.name for f in fm.fontManager.ttflist if "Nanum" in f.name or "Malgun" in f.name or "Gothic" in f.name]
+            if font_list:
+                plt.rc("font", family=font_list[0])
+            else:
+                plt.rc("font", family="DejaVu Sans")
     plt.rc("axes", unicode_minus=False)
 
 set_korean_font()
@@ -88,7 +102,7 @@ def run_analysis(data_df):
     }
     return clf, X, y, metrics
 
-# 트리 노드 내부 영문 텍스트를 보기 좋은 한글로 변환하고 테두리(네모 박스) 제거
+# 트리 노드 내부 영문 텍스트를 한글로 변환하고 테두리(네모 박스) 제거
 def clean_tree_text_and_remove_boxes(ax):
     for text in ax.texts:
         s = text.get_text()
@@ -98,7 +112,6 @@ def clean_tree_text_and_remove_boxes(ax):
         s = s.replace("True", "예")
         s = s.replace("False", "아니오")
         text.set_text(s)
-        # 네모 박스(bbox) 제거
         text.set_bbox(dict(boxstyle="square,pad=0.2", facecolor="white", edgecolor="none", alpha=0.85))
 
 # 1. 원본 데이터 분석 (2,029명)
@@ -110,7 +123,7 @@ df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
 df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
 clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
-# 시각화 함수 (네모 박스 없는 깔끔한 의사결정나무)
+# 시각화 함수 (네모 박스 없는 깔끔한 한글 의사결정나무)
 def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
     c1, c2, c3, c4 = st.columns(4)
