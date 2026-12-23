@@ -102,8 +102,8 @@ def run_analysis(data_df):
     }
     return clf, X, y, metrics
 
-# 트리 노드 내부 영문 텍스트를 한글로 변환하고 테두리(네모 박스) 제거
-def clean_tree_text_and_remove_boxes(ax):
+# 트리 노드 내부 영문 텍스트를 한글로 변환하고 깔끔한 네모 테두리 적용
+def style_tree_boxes(ax):
     for text in ax.texts:
         s = text.get_text()
         s = s.replace("samples = ", "고객수: ")
@@ -112,7 +112,14 @@ def clean_tree_text_and_remove_boxes(ax):
         s = s.replace("True", "예")
         s = s.replace("False", "아니오")
         text.set_text(s)
-        text.set_bbox(dict(boxstyle="square,pad=0.2", facecolor="white", edgecolor="none", alpha=0.85))
+        # 글씨 전체를 감싸는 깔끔한 둥근 네모 테두리
+        text.set_bbox(dict(
+            boxstyle="round,pad=0.35",
+            facecolor="white",
+            edgecolor="#4A5568",
+            linewidth=1.1,
+            alpha=0.95
+        ))
 
 # 1. 원본 데이터 분석 (2,029명)
 clf_orig, X_orig, y_orig, m_orig = run_analysis(df)
@@ -123,7 +130,7 @@ df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
 df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
 clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
-# 시각화 함수 (네모 박스 없는 깔끔한 한글 의사결정나무)
+# 시각화 함수 (네모 테두리가 있는 깔끔한 한글 의사결정나무)
 def render_tree_section(title_prefix, clf, X, metrics, sample_df):
     st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
     c1, c2, c3, c4 = st.columns(4)
@@ -138,14 +145,14 @@ def render_tree_section(title_prefix, clf, X, metrics, sample_df):
         clf,
         feature_names=list(X.columns),
         class_names=["미반응", "반응"],
-        filled=False,
-        rounded=False,
+        filled=True,
+        rounded=True,
         proportion=True,
         fontsize=9,
         impurity=False,
         ax=ax
     )
-    clean_tree_text_and_remove_boxes(ax)
+    style_tree_boxes(ax)
     plt.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
