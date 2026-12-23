@@ -47,7 +47,7 @@ set_korean_font()
 st.title("🎯 마케팅 캠페인 반응 고객 프로파일링 결과")
 st.markdown("""
 `marketing_campaign_한글_정제본-v4.csv` (총 2,029명) 데이터를 기반으로 
-최종 캠페인 반응 여부(`1`: 반응, `0`: 미반응)의 핵심 특성과 **의사결정나무(Decision Tree)** 분석 결과를 한눈에 볼 수 있도록 정리한 대시보드입니다.
+**최종 캠페인 반응 여부(`1`: 반응, `0`: 미반응)**의 핵심 특성과 **의사결정나무(Decision Tree)** 분석 결과를 한눈에 볼 수 있도록 정리한 대시보드입니다.
 """)
 
 # 데이터 로드
@@ -287,6 +287,11 @@ df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
 df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
 clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
+# 핵심 변수 상위 3개 추출
+imp_under = pd.Series(clf_under.feature_importances_, index=X_under.columns).sort_values(ascending=False)
+top_features = imp_under[imp_under > 0].head(3).index.tolist()
+top_features_str = ", ".join(top_features) if top_features else "주요 변수 없음"
+
 # 시각화 함수 (확대/축소 및 드래그 이동 가능한 한글 의사결정나무)
 def render_tree_section(title_prefix, clf, X, metrics, sample_df, viewer_id):
     st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
@@ -349,3 +354,22 @@ with tab1:
 
 with tab2:
     render_tree_section("1:1 언더샘플링 (624명)", clf_under, X_under, m_under, df_under, viewer_id="under")
+
+st.divider()
+
+# 3. 최종 결과 및 결론 섹션
+st.header("📌 최종 분석 결과 및 결론")
+
+st.markdown(f"""
+### 1. 데이터 불균형 해소 및 모델 성능 개선
+* **원본 데이터(2,029명)**는 실제 반응 고객이 **{m_orig['rate']:.1f}%({m_orig['pos']}명)**에 불과한 불균형 데이터여서, 기본 임계값(50%) 기준으로 `Precision`({m_orig['precision']:.3f})과 `Recall`({m_orig['recall']:.3f})이 낮게 나타납니다.
+* **1:1 언더샘플링(624명)**을 적용해 반응/미반응 비율을 맞춘 결과, **`Precision` {m_under['precision']:.3f}, `Recall` {m_under['recall']:.3f}, `F1 Score` {m_under['f1']:.3f}**로 분류 성능이 크게 개선되었으며, `AUC` 역시 **{m_under['auc']:.3f}** 수준으로 안정적인 변별력을 보였습니다.
+
+### 2. 이것이 나타내는 의미
+* 모델이 한쪽으로 쏠려 무조건 '미반응'으로 예측하는 현상이 해소되었으며, **반응할 가능성이 높은 고객과 그렇지 않은 고객을 실제로 구분하는 패턴을 잘 학습**했음을 의미합니다.
+* 1:1 언더샘플링 트리 기준으로 캠페인 반응 여부를 가르는 핵심 상위 변수는 **`{top_features_str}`** 등입니다.
+
+### 3. 실무 활용 결론
+* **타깃 선별(성능 검증):** 실제 마케팅 캠페인에서는 1:1 언더샘플링 모델이 도출한 핵심 조건(트리 규칙)을 활용해 **반응 가능성이 높은 고객군을 우선 선별**함으로써 마케팅 비용 대비 효율을 높일 수 있습니다.
+* **반응률 해석 기준:** 단, 언더샘플링 데이터는 인위적으로 반응률을 50%로 맞춘 결과이므로, **실제 전체 고객 대상 예상 반응률을 보고할 때는 원본 데이터({m_orig['rate']:.1f}%) 기준**을 함께 참고해 해석해야 합니다.
+""")
