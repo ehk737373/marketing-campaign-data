@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 import numpy as np
-from sklearn.tree import DecisionTreeClassifier, export_text
+from sklearn.tree import DecisionTreeClassifier, plot_tree
 from sklearn.model_selection import cross_validate, StratifiedKFold
 import matplotlib.pyplot as plt
 import matplotlib.font_manager as fm
@@ -10,116 +10,152 @@ import platform
 # 페이지 설정
 st.set_page_config(page_title="마케팅 캠페인 반응 고객 프로파일링", layout="wide")
 
-st.title("🎯 마케팅 캠페인 반응 고객 프로파일링 웹앱")
+# 한글 폰트 설정 (Streamlit Cloud 리눅스 환경 및 로컬 환경 대응)
+def set_korean_font():
+    system_name = platform.system()
+    if system_name == "Windows":
+        plt.rc("font", family="Malgun Gothic")
+    elif system_name == "Darwin":
+        plt.rc("font", family="AppleGothic")
+    else:
+        # 리눅스(Streamlit Cloud) 환경에서 설치된 나눔폰트 또는 한글 폰트 자동 탐색
+        font_list = [f.name for f in fm.fontManager.ttflist if "Nanum" in f.name or "Malgun" in f.name or "Gothic" in f.name]
+        if font_list:
+            plt.rc("font", family=font_list[0])
+        else:
+            plt.rc("font", family="DejaVu Sans")
+    plt.rc("axes", unicode_minus=False)
+
+set_korean_font()
+
+st.title("🎯 마케팅 캠페인 반응 고객 프로파일링 결과")
 st.markdown("""
-이 앱은 `marketing_campaign_한글_정제본-v4.csv` (2,029명) 데이터를 기반으로 
-**최종 캠페인 반응 여부(`1`: 반응, `0`: 미반응)**의 특성을 파악하고, 
-**원본 데이터(불균형)**와 **1:1 언더샘플링 데이터(624명)**의 의사결정나무(`Tree`) 성능 및 핵심 조건을 비교합니다.
+`marketing_campaign_한글_정제본-v4.csv` (총 2,029명) 데이터를 기반으로 
+**최종 캠페인 반응 여부(`1`: 반응, `0`: 미반응)**의 핵심 특성과 **의사결정나무(Decision Tree)** 분석 결과를 한눈에 볼 수 있도록 정리한 대시보드입니다.
 """)
 
-# 데이터 로드 함수
+# 데이터 로드
 @st.cache_data
 def load_data():
     try:
-        df = pd.read_csv("marketing_campaign_한글_정제본-v4.csv")
-        return df
+        return pd.read_csv("marketing_campaign_한글_정제본-v4.csv")
     except FileNotFoundError:
         return None
 
 df = load_data()
 
 if df is None:
-    st.warning("레포지토리에 `marketing_campaign_한글_정제본-v4.csv` 파일이 없습니다. 아래에서 파일을 직접 업로드해 주세요.")
+    st.warning("레포지토리에 `marketing_campaign_한글_정제본-v4.csv` 파일이 없습니다. 아래에서 파일을 업로드해 주세요.")
     uploaded_file = st.file_uploader("CSV 파일 업로드", type=["csv"])
     if uploaded_file is not None:
         df = pd.read_csv(uploaded_file)
     else:
         st.stop()
 
-# 타겟 및 피처 분리
 target_col = "최종캠페인반응여부"
 if target_col not in df.columns:
     st.error(f"데이터에 '{target_col}' 열이 없습니다.")
     st.stop()
 
-# 사이드바 설정
-st.sidebar.header("⚙️ 분석 옵션")
-data_mode = st.sidebar.radio(
-    "분석할 데이터 선택",
-    ["원본 데이터 (2,029명)", "1:1 언더샘플링 (624명)"]
-)
+# 고정 파라미터 (최적 분석 기준)
+MIN_SAMPLES_SPLIT = 50
+MAX_DEPTH = 4
 
-min_samples_split = st.sidebar.slider(
-    "Do not split subsets smaller than (분할 최소 샘플 수)",
-    min_value=10, max_value=150, value=50, step=10
-)
-max_depth = st.sidebar.slider(
-    "Max tree depth (트리 최대 깊이)",
-    min_value=2, max_value=8, value=4, step=1
-)
+# 분석 수행 함수
+@st.cache_data
+def run_analysis(data_df):
+    X_raw = data_df.drop(columns=[target_col])
+    y = data_df[target_col].astype(int)
+    X = pd.get_dummies(X_raw, drop_first=False)
 
-# 데이터 구성
-if data_mode == "1:1 언더샘플링 (624명)":
-    df_pos = df[df[target_col] == 1]
-    df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
-    df_work = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
-else:
-    df_work = df.copy()
+    clf = DecisionTreeClassifier(
+        min_samples_split=MIN_SAMPLES_SPLIT,
+        max_depth=MAX_DEPTH,
+        random_state=42
+    )
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    scores = cross_validate(clf, X, y, cv=cv, scoring=["roc_auc", "precision", "recall", "f1"])
 
-# 전처리 (범주형 변수 원-핫 인코딩)
-X_raw = df_work.drop(columns=[target_col])
-y = df_work[target_col].astype(int)
-X = pd.get_dummies(X_raw, drop_first=False)
+    clf.fit(X, y)
 
-# 1. 데이터 요약 지표
-st.subheader("1. 데이터 요약")
-col1, col2, col3 = st.columns(3)
-total_cnt = len(df_work)
-pos_cnt = int((y == 1).sum())
-pos_rate = (pos_cnt / total_cnt) * 100
+    metrics = {
+        "total": len(data_df),
+        "pos": int((y == 1).sum()),
+        "rate": float((y == 1).mean() * 100),
+        "auc": float(scores["test_roc_auc"].mean()),
+        "precision": float(scores["test_precision"].mean()),
+        "recall": float(scores["test_recall"].mean()),
+        "f1": float(scores["test_f1"].mean()),
+    }
+    return clf, X, y, metrics
 
-col1.metric("총 인원", f"{total_cnt:,}명")
-col2.metric("반응 고객 (1)", f"{pos_cnt:,}명")
-col3.metric("반응률", f"{pos_rate:.1f}%")
+# 1. 원본 데이터 분석 (2,029명)
+clf_orig, X_orig, y_orig, m_orig = run_analysis(df)
 
-# 2. 의사결정나무(Tree) 교차 검증 및 학습
-st.subheader("2. 의사결정나무(Tree) 교차 검증 성능 (5-Fold)")
+# 2. 1:1 언더샘플링 데이터 생성 및 분석 (624명)
+df_pos = df[df[target_col] == 1]
+df_neg = df[df[target_col] == 0].sample(n=len(df_pos), random_state=42)
+df_under = pd.concat([df_pos, df_neg], axis=0).sample(frac=1, random_state=42).reset_index(drop=True)
+clf_under, X_under, y_under, m_under = run_analysis(df_under)
 
-clf = DecisionTreeClassifier(
-    min_samples_split=min_samples_split,
-    max_depth=max_depth,
-    random_state=42
-)
+# 시각화 함수 (진짜 의사결정나무 그림)
+def render_tree_section(title_prefix, clf, X, metrics, sample_df):
+    st.subheader(f"{title_prefix} - 데이터 및 모델 성능 요약")
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("총 인원", f"{metrics['total']:,}명")
+    c2.metric("반응 고객 (1)", f"{metrics['pos']:,}명 ({metrics['rate']:.1f}%)")
+    c3.metric("AUC", f"{metrics['auc']:.3f}")
+    c4.metric("Precision / Recall", f"{metrics['precision']:.3f} / {metrics['recall']:.3f}")
 
-cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
-scores = cross_validate(clf, X, y, cv=cv, scoring=["roc_auc", "precision", "recall", "f1"])
+    st.subheader(f"{title_prefix} - 의사결정나무 (Decision Tree)")
+    fig, ax = plt.subplots(figsize=(20, 9), dpi=150)
+    plot_tree(
+        clf,
+        feature_names=list(X.columns),
+        class_names=["미반응(0)", "반응(1)"],
+        filled=True,
+        rounded=True,
+        proportion=True,
+        fontsize=9,
+        impurity=False,
+        ax=ax
+    )
+    plt.tight_layout()
+    st.pyplot(fig)
+    plt.close(fig)
 
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("AUC", f"{scores['test_roc_auc'].mean():.3f}")
-m2.metric("Precision (정밀도)", f"{scores['test_precision'].mean():.3f}")
-m3.metric("Recall (재현율)", f"{scores['test_recall'].mean():.3f}")
-m4.metric("F1 Score", f"{scores['test_f1'].mean():.3f}")
+    st.subheader(f"{title_prefix} - 핵심 변수 중요도 (상위 10개)")
+    importances = pd.Series(clf.feature_importances_, index=X.columns).sort_values(ascending=False)
+    importances_nonzero = importances[importances > 0].head(10)
+    if not importances_nonzero.empty:
+        st.bar_chart(importances_nonzero)
+    else:
+        st.write("분할에 사용된 변수가 없습니다.")
 
-if data_mode == "원본 데이터 (2,029명)":
-    st.info("💡 원본 데이터는 반응 고객(15.4%)이 적은 불균형 데이터여서 기본 임계값(50%)에서는 Precision과 Recall이 낮게 나타납니다. **AUC(0.7점대)**를 확인하거나, 왼쪽에서 **'1:1 언더샘플링'**을 선택해 비교해 보세요.")
-else:
-    st.success("✅ 1:1 언더샘플링 데이터로 균형을 맞춰 **Precision과 Recall이 크게 개선**되었습니다. 단, 실제 고객 전체의 반응률 해석은 원본(15.4%) 기준을 참고하세요.")
+    with st.expander(f"{title_prefix} - 데이터 미리보기 (상위 15행)"):
+        st.dataframe(sample_df.head(15), use_container_width=True)
 
-# 3. 전체 학습 기반 핵심 규칙 및 변수 중요도
-clf.fit(X, y)
+# 1. 한눈에 보는 성능 비교표
+st.subheader("📊 원본 데이터 vs 1:1 언더샘플링 성능 비교")
+compare_df = pd.DataFrame({
+    "구분": ["원본 데이터 (전체)", "1:1 언더샘플링"],
+    "총 인원": [f"{m_orig['total']:,}명", f"{m_under['total']:,}명"],
+    "반응(1) 인원": [f"{m_orig['pos']:,}명", f"{m_under['pos']:,}명"],
+    "반응률": [f"{m_orig['rate']:.1f}%", f"{m_under['rate']:.1f}%"],
+    "AUC": [round(m_orig["auc"], 3), round(m_under["auc"], 3)],
+    "Precision (정밀도)": [round(m_orig["precision"], 3), round(m_under["precision"], 3)],
+    "Recall (재현율)": [round(m_orig["recall"], 3), round(m_under["recall"], 3)],
+    "F1 Score": [round(m_orig["f1"], 3), round(m_under["f1"], 3)],
+})
+st.dataframe(compare_df, use_container_width=True, hide_index=True)
 
-st.subheader("3. 핵심 변수 중요도 (Feature Importance)")
-importances = pd.Series(clf.feature_importances_, index=X.columns).sort_values(ascending=False)
-importances_nonzero = importances[importances > 0].head(10)
+st.divider()
 
-if not importances_nonzero.empty:
-    st.bar_chart(importances_nonzero)
-else:
-    st.write("분할에 사용된 변수가 없습니다. 최소 샘플 수를 낮춰보세요.")
+# 2. 탭으로 원본 / 언더샘플링 각각 깔끔하게 표시
+tab1, tab2 = st.tabs(["📁 총 인원 분석 (원본 2,029명)", "⚖️ 1:1 언더샘플링 분석 (624명)"])
 
-st.subheader("4. 의사결정나무 분류 규칙 (텍스트 트리)")
-tree_rules = export_text(clf, feature_names=list(X.columns))
-st.code(tree_rules, language="text")
+with tab1:
+    render_tree_section("총 인원 (원본 2,029명)", clf_orig, X_orig, m_orig, df)
 
-st.subheader("5. 데이터 미리보기")
-st.dataframe(df_work.head(20), use_container_width=True)
+with tab2:
+    render_tree_section("1:1 언더샘플링 (624명)", clf_under, X_under, m_under, df_under)
